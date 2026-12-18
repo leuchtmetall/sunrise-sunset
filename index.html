@@ -1889,6 +1889,10 @@
         return { year, month, day };
       }
 
+      function daysInMonth(year, month1) {
+        return new Date(year, month1, 0).getDate();
+      }
+
       function dateLabel(year, month1, day) {
         return `${MONTHS[month1 - 1]} ${day}, ${year}`;
       }
@@ -1917,14 +1921,68 @@
       const KIND_NOTES = { night: "Polar night", sun: "Midnight sun" };
 
       // ═══════════════════════════════════════════════════════════════
+      // Locations
+      // ═══════════════════════════════════════════════════════════════
+
+      // Presets are used only when the URL has no `loc` parameters.
+      const PRESET_LOCATIONS = [
+        {
+          name: "New York",
+          lat: 40.71,
+          lng: -74,
+          timezone: "America/New_York",
+        },
+        {
+          name: "Los Angeles",
+          lat: 34.0522,
+          lng: -118.2437,
+          timezone: "America/Los_Angeles",
+        },
+        {
+          name: "London",
+          lat: 51.5074,
+          lng: -0.1278,
+          timezone: "Europe/London",
+        },
+        { name: "Paris", lat: 48.8566, lng: 2.3522, timezone: "Europe/Paris" },
+        { name: "Tokyo", lat: 35.6762, lng: 139.6503, timezone: "Asia/Tokyo" },
+        {
+          name: "Sydney",
+          lat: -33.8688,
+          lng: 151.2093,
+          timezone: "Australia/Sydney",
+        },
+        {
+          name: "Reykjavik",
+          lat: 64.1355,
+          lng: -21.8954,
+          timezone: "Atlantic/Reykjavik",
+        },
+        { name: "Dubai", lat: 25.2048, lng: 55.2708, timezone: "Asia/Dubai" },
+      ];
+
+      // ═══════════════════════════════════════════════════════════════
       // State and DOM references
       // ═══════════════════════════════════════════════════════════════
 
       let locations = [];
-      let highlighted = null;
+      let highlighted = null; // dateKey of the highlighted calendar cell
       let viewMode = "calendar";
       let graphTimeMode = "local";
       let graphHoveredLocationIndex = null;
+
+      // Day-detail overlay.
+      let detail = null; // { year, month, day, entries } of the last opened day
+      let detailReturnFocus = null;
+      let hoveredLocationIndex = null;
+      let pinnedLocationIndex = null;
+      let alignToSolarNoon = false;
+      let chartTooltipSource = null;
+
+      // Location editor.
+      let locationReturnFocus = null;
+      // True while the editor shows an untouched "Reset to presets".
+      let locationResetPending = false;
 
       const now = new Date();
       const today = {
@@ -1934,6 +1992,8 @@
       };
       let viewYear = today.year;
       let viewMonth = today.month;
+      const isCurrentMonth = (year, month1) =>
+        year === today.year && month1 === today.month;
 
       const calendarEl = document.getElementById("calendar");
       const graphEl = document.getElementById("monthGraph");
@@ -1958,6 +2018,74 @@
       const locationAdd = document.getElementById("locationAdd");
 
       // ═══════════════════════════════════════════════════════════════
+      // Tooltips and pointer helpers
+      // ═══════════════════════════════════════════════════════════════
+
+      function closestMatch(target, selector) {
+        return target?.closest?.(selector) ?? null;
+      }
+
+      // The element matching `selector` that the pointer or focus left, unless
+      // it moved to another match. With `key`, only a match with the same
+      // data attribute value (the same item) counts as staying.
+      function leftItem(target, relatedTarget, selector, key) {
+        const left = closestMatch(target, selector);
+        if (!left) return null;
+        const entered = closestMatch(relatedTarget, selector);
+        const stayed =
+          entered && (key == null || entered.dataset[key] === left.dataset[key]);
+        return stayed ? null : left;
+      }
+
+      // Positions a fixed tooltip above the given edges, or below when there
+      // is no room, keeping it inside the viewport.
+      function placeTooltip(tooltip, text, centerX, topEdge, bottomEdge) {
+        tooltip.textContent = text;
+        tooltip.hidden = false;
+
+        const viewportWidth =
+          document.documentElement.clientWidth || window.innerWidth;
+        const viewportHeight =
+          document.documentElement.clientHeight || window.innerHeight;
+        const gap = 8;
+        const left = Math.max(
+          gap,
+          Math.min(
+            viewportWidth - tooltip.offsetWidth - gap,
+            centerX - tooltip.offsetWidth / 2,
+          ),
+        );
+        let top = topEdge - tooltip.offsetHeight - gap;
+        if (top < gap) top = bottomEdge + gap;
+        top = Math.min(top, viewportHeight - tooltip.offsetHeight - gap);
+        tooltip.style.left = `${left}px`;
+        tooltip.style.top = `${Math.max(gap, top)}px`;
+      }
+
+      function placeTooltipAt(tooltip, text, target) {
+        const rect = target.getBoundingClientRect();
+        placeTooltip(
+          tooltip,
+          text,
+          rect.left + rect.width / 2,
+          rect.top,
+          rect.bottom,
+        );
+      }
+
+      function hideTooltip(tooltip) {
+        tooltip.hidden = true;
+      }
+
+      // Shows the target's data-tooltip text; false when it has none.
+      function showDataTooltip(tooltip, target) {
+        const text = target.dataset.tooltip;
+        if (!text) return false;
+        placeTooltipAt(tooltip, text, target);
+        return true;
+      }
+
+      // ═══════════════════════════════════════════════════════════════
       // Calendar
       // ═══════════════════════════════════════════════════════════════
 
@@ -1966,13 +2094,10 @@
           `${MONTHS[viewMonth - 1]} ${viewYear}`;
         document
           .getElementById("todayBtn")
-          .classList.toggle(
-            "disabled",
-            viewYear === today.year && viewMonth === today.month,
-          );
+          .classList.toggle("disabled", isCurrentMonth(viewYear, viewMonth));
 
         setGraphHoveredLocation(null);
-        hideMonthGraphTooltip();
+        hideTooltip(monthGraphTooltip);
 
         const showGraph = viewMode === "graph";
         calendarEl.hidden = showGraph;
@@ -2004,7 +2129,7 @@
       function renderCalendar() {
         const firstDow =
           (new Date(viewYear, viewMonth - 1, 1).getDay() + 6) % 7;
-        const daysInMon = new Date(viewYear, viewMonth, 0).getDate();
+        const daysInMon = daysInMonth(viewYear, viewMonth);
 
         // Adjacent months, derived by letting Date normalize the overflow/underflow.
         const prevMonthEnd = new Date(viewYear, viewMonth - 1, 0);
@@ -2026,10 +2151,7 @@
 
         // Current month
         for (let d = 1; d <= daysInMon; d++) {
-          const isToday =
-            today.year === viewYear &&
-            today.month === viewMonth &&
-            today.day === d;
+          const isToday = isCurrentMonth(viewYear, viewMonth) && today.day === d;
           html += dayCell(viewYear, viewMonth, d, false, isToday);
         }
 
@@ -2720,16 +2842,6 @@
         });
       }
 
-      function hideMonthGraphTooltip() {
-        monthGraphTooltip.hidden = true;
-      }
-
-      function showMonthGraphTooltip(target) {
-        const text = target.dataset.tooltip;
-        if (!text) return;
-        placeTooltipAt(monthGraphTooltip, text, target);
-      }
-
       function renderMonthGraph() {
         if (!locations.length) {
           document.getElementById("monthGraphMode").textContent = "";
@@ -2737,7 +2849,7 @@
           return;
         }
 
-        const daysInMon = new Date(viewYear, viewMonth, 0).getDate();
+        const daysInMon = daysInMonth(viewYear, viewMonth);
         // The x axis runs half a day past the last day, giving it room.
         const xForDay = (day) =>
           MONTH_GRAPH.left +
@@ -2755,10 +2867,7 @@
           dayGrid += `<line class="month-graph-day-grid" x1="${x.toFixed(1)}" y1="${MONTH_GRAPH.dayGridTop}" x2="${x.toFixed(1)}" y2="${MONTH_GRAPH.bottom}"></line>`;
         }
 
-        const todayDay =
-          today.year === viewYear && today.month === viewMonth
-            ? today.day
-            : null;
+        const todayDay = isCurrentMonth(viewYear, viewMonth) ? today.day : null;
         if (todayDay !== null) {
           const x = xForDay(todayDay).toFixed(1);
           dayGrid += `<line class="month-graph-today-grid" x1="${x}" y1="${MONTH_GRAPH.dayGridTop}" x2="${x}" y2="${MONTH_GRAPH.bottom}"></line>`;
@@ -2833,58 +2942,6 @@
       // Day details: sun position chart
       // ═══════════════════════════════════════════════════════════════
 
-      const EVENT_DEFINITIONS = [
-        {
-          key: "astronomicalDawn",
-          label: "Astronomical dawn",
-          short: "Astro dawn",
-          color: "#334e68",
-        },
-        {
-          key: "nauticalDawn",
-          label: "Nautical dawn",
-          short: "Nautical dawn",
-          color: "#7c8da6",
-        },
-        {
-          key: "civilDawn",
-          label: "Civil dawn",
-          short: "Civil dawn",
-          color: "#f59e0b",
-        },
-        {
-          key: "sunrise",
-          label: "Sunrise",
-          short: "Sunrise",
-          color: "#e67e22",
-        },
-        {
-          key: "solarNoon",
-          label: "Solar noon",
-          short: "Solar noon",
-          color: "#d4a017",
-        },
-        { key: "sunset", label: "Sunset", short: "Sunset", color: "#e67e22" },
-        {
-          key: "civilDusk",
-          label: "Civil dusk",
-          short: "Civil dusk",
-          color: "#f59e0b",
-        },
-        {
-          key: "nauticalDusk",
-          label: "Nautical dusk",
-          short: "Nautical dusk",
-          color: "#7c8da6",
-        },
-        {
-          key: "astronomicalDusk",
-          label: "Astronomical dusk",
-          short: "Astro dusk",
-          color: "#334e68",
-        },
-      ];
-
       // Chart geometry — shared so pointer positions can be mapped back to hours.
       const CHART = {
         width: 720,
@@ -2903,20 +2960,47 @@
 
       const AXIS_HOURS = [0, 6, 12, 18, 24];
 
-      // Event tooltips sit in fixed lanes: dawn events stack down from the
-      // top of the plot, dusk events stack up from the bottom.
+      // Event tooltips sit in fixed lanes: dawn events up to solar noon stack
+      // down from the top of the plot, dusk events stack up from the bottom.
       const TOOLTIP_HEIGHT = 17;
-      const TOOLTIP_LANE_Y = {
-        astronomicalDawn: CHART.top + 2,
-        nauticalDawn: CHART.top + 22,
-        civilDawn: CHART.top + 42,
-        sunrise: CHART.top + 62,
-        solarNoon: CHART.top + 82,
-        sunset: CHART.bottom - TOOLTIP_HEIGHT - 2,
-        civilDusk: CHART.bottom - TOOLTIP_HEIGHT - 22,
-        nauticalDusk: CHART.bottom - TOOLTIP_HEIGHT - 42,
-        astronomicalDusk: CHART.bottom - TOOLTIP_HEIGHT - 62,
-      };
+      const TOOLTIP_LANE_STEP = 20;
+      const tooltipLaneY = (index, noonIndex) =>
+        index <= noonIndex
+          ? CHART.top + 2 + index * TOOLTIP_LANE_STEP
+          : CHART.bottom -
+            TOOLTIP_HEIGHT -
+            2 -
+            (index - noonIndex - 1) * TOOLTIP_LANE_STEP;
+
+      // In chronological order; `short` defaults to `label`.
+      const EVENT_DEFINITIONS = [
+        {
+          key: "astronomicalDawn",
+          label: "Astronomical dawn",
+          short: "Astro dawn",
+          color: "#334e68",
+        },
+        { key: "nauticalDawn", label: "Nautical dawn", color: "#7c8da6" },
+        { key: "civilDawn", label: "Civil dawn", color: "#f59e0b" },
+        { key: "sunrise", label: "Sunrise", color: "#e67e22" },
+        { key: "solarNoon", label: "Solar noon", color: "#d4a017" },
+        { key: "sunset", label: "Sunset", color: "#e67e22" },
+        { key: "civilDusk", label: "Civil dusk", color: "#f59e0b" },
+        { key: "nauticalDusk", label: "Nautical dusk", color: "#7c8da6" },
+        {
+          key: "astronomicalDusk",
+          label: "Astronomical dusk",
+          short: "Astro dusk",
+          color: "#334e68",
+        },
+      ].map((event, index, all) => ({
+        short: event.label,
+        ...event,
+        tooltipY: tooltipLaneY(
+          index,
+          all.findIndex((e) => e.key === "solarNoon"),
+        ),
+      }));
 
       const rawXForDisplayHour = (displayHour) =>
         CHART.left + (displayHour / 24) * CHART.plotWidth;
@@ -3060,7 +3144,7 @@
                 left,
                 left + plotWidth - tooltipWidth,
               );
-              const tooltipY = TOOLTIP_LANE_Y[event.key];
+              const tooltipY = event.tooltipY;
               const tooltipCenterX = tooltipX + tooltipWidth / 2;
               const linkEndY =
                 y < tooltipY ? tooltipY + TOOLTIP_HEIGHT : tooltipY;
@@ -3169,13 +3253,6 @@
         return `${renderCombinedSunChart(year, month, day, entries)}<div class="detail-locations">${rows}</div>`;
       }
 
-      let detail = null; // { year, month, day, entries } of the last opened day
-      let detailReturnFocus = null;
-      let hoveredLocationIndex = null;
-      let pinnedLocationIndex = null;
-      let alignToSolarNoon = false;
-      let chartTooltipSource = null;
-
       function showOverlay(overlay) {
         overlay.hidden = false;
         document.body.classList.add("modal-open");
@@ -3240,51 +3317,8 @@
         hideOverlay(detailOverlay, returnFocus);
       }
 
-      function closestDataTarget(target, selector) {
-        return target?.closest?.(selector) ?? null;
-      }
-
-      // Positions a fixed tooltip above the given edges, or below when there
-      // is no room, keeping it inside the viewport.
-      function placeTooltip(tooltip, text, centerX, topEdge, bottomEdge) {
-        tooltip.textContent = text;
-        tooltip.hidden = false;
-
-        const viewportWidth =
-          document.documentElement.clientWidth || window.innerWidth;
-        const viewportHeight =
-          document.documentElement.clientHeight || window.innerHeight;
-        const gap = 8;
-        const left = Math.max(
-          gap,
-          Math.min(
-            viewportWidth - tooltip.offsetWidth - gap,
-            centerX - tooltip.offsetWidth / 2,
-          ),
-        );
-        let top = topEdge - tooltip.offsetHeight - gap;
-        if (top < gap) top = bottomEdge + gap;
-        top = Math.min(top, viewportHeight - tooltip.offsetHeight - gap);
-        tooltip.style.left = `${left}px`;
-        tooltip.style.top = `${Math.max(gap, top)}px`;
-      }
-
-      function placeTooltipAt(tooltip, text, target) {
-        const rect = target.getBoundingClientRect();
-        placeTooltip(
-          tooltip,
-          text,
-          rect.left + rect.width / 2,
-          rect.top,
-          rect.bottom,
-        );
-      }
-
       function showEventTooltip(target) {
-        const text = target.dataset.tooltip;
-        if (!text) return;
-        chartTooltipSource = "event";
-        placeTooltipAt(chartTooltip, text, target);
+        if (showDataTooltip(chartTooltip, target)) chartTooltipSource = "event";
       }
 
       // Hover-only readout: the local time at the pointer's position on a curve.
@@ -3364,24 +3398,13 @@
         pinLocation(null);
       }
 
-      // The element matching `selector` that the pointer or focus left,
-      // unless it moved within the same item (same `key` data attribute).
-      function leftItem(target, relatedTarget, selector, key) {
-        const left = closestDataTarget(target, selector);
-        if (!left) return null;
-        const entered = closestDataTarget(relatedTarget, selector);
-        return entered && entered.dataset[key] === left.dataset[key]
-          ? null
-          : left;
-      }
-
       function enterDetailItem(target) {
-        const eventTarget = closestDataTarget(target, "[data-event-id]");
+        const eventTarget = closestMatch(target, "[data-event-id]");
         if (eventTarget) {
           setDetailEventActive(eventTarget.dataset.eventId, true);
           showEventTooltip(eventTarget);
         }
-        const locationTarget = closestDataTarget(
+        const locationTarget = closestMatch(
           target,
           "[data-location-index]",
         );
@@ -3412,14 +3435,14 @@
       }
 
       detailContent.addEventListener("pointerover", (e) => {
-        const graphLine = closestDataTarget(e.target, "[data-graph-line]");
+        const graphLine = closestMatch(e.target, "[data-graph-line]");
         if (graphLine) showGraphLineTooltip(graphLine, e.clientX, e.clientY);
         enterDetailItem(e.target);
       });
 
       detailContent.addEventListener("pointermove", (e) => {
-        if (closestDataTarget(e.target, "[data-event-id]")) return;
-        const graphLine = closestDataTarget(e.target, "[data-graph-line]");
+        if (closestMatch(e.target, "[data-event-id]")) return;
+        const graphLine = closestMatch(e.target, "[data-graph-line]");
         if (graphLine) {
           showGraphLineTooltip(graphLine, e.clientX, e.clientY);
         } else if (chartTooltipSource === "line") {
@@ -3430,8 +3453,7 @@
       detailContent.addEventListener("pointerout", (e) => {
         if (
           chartTooltipSource === "line" &&
-          closestDataTarget(e.target, "[data-graph-line]") &&
-          !closestDataTarget(e.relatedTarget, "[data-graph-line]")
+          leftItem(e.target, e.relatedTarget, "[data-graph-line]")
         )
           hideChartTooltip();
         leaveDetailItem(e.target, e.relatedTarget);
@@ -3445,7 +3467,7 @@
       );
 
       detailContent.addEventListener("click", (e) => {
-        if (closestDataTarget(e.target, "[data-chart-align]")) {
+        if (closestMatch(e.target, "[data-chart-align]")) {
           alignToSolarNoon = !alignToSolarNoon;
           if (!detail) return;
           detailContent.innerHTML = renderDetails(detail);
@@ -3455,7 +3477,7 @@
           return;
         }
 
-        const locationToggle = closestDataTarget(
+        const locationToggle = closestMatch(
           e.target,
           "[data-location-toggle]",
         );
@@ -3465,14 +3487,14 @@
           return;
         }
 
-        const graphLine = closestDataTarget(e.target, "[data-graph-line]");
+        const graphLine = closestMatch(e.target, "[data-graph-line]");
         if (graphLine) {
           pinLocation(graphLine.dataset.locationIndex);
           return;
         }
 
-        if (closestDataTarget(e.target, "[data-event-id]")) return;
-        if (closestDataTarget(e.target, ".sun-chart")) clearPinnedLocation();
+        if (closestMatch(e.target, "[data-event-id]")) return;
+        if (closestMatch(e.target, ".sun-chart")) clearPinnedLocation();
       });
 
       detailDialog.addEventListener("scroll", hideChartTooltip);
@@ -3486,12 +3508,8 @@
       // ═══════════════════════════════════════════════════════════════
 
       // Custom tooltip for season badges on the calendar.
-      function hideCalendarTooltip() {
-        calendarTooltip.hidden = true;
-      }
-
       document.addEventListener("pointerover", (e) => {
-        const badge = closestDataTarget(e.target, "[data-season-tooltip]");
+        const badge = closestMatch(e.target, "[data-season-tooltip]");
         if (badge)
           placeTooltipAt(
             calendarTooltip,
@@ -3500,23 +3518,25 @@
           );
       });
       document.addEventListener("pointerout", (e) => {
-        if (
-          closestDataTarget(e.target, "[data-season-tooltip]") &&
-          !closestDataTarget(e.relatedTarget, "[data-season-tooltip]")
-        )
-          hideCalendarTooltip();
+        if (leftItem(e.target, e.relatedTarget, "[data-season-tooltip]"))
+          hideTooltip(calendarTooltip);
       });
-      window.addEventListener("scroll", hideCalendarTooltip, true);
-      window.addEventListener("scroll", hideMonthGraphTooltip, true);
-      window.addEventListener("resize", hideCalendarTooltip);
-      window.addEventListener("resize", hideMonthGraphTooltip);
+
+      // Scrolling or resizing moves the anchors; captured scroll events also
+      // cover the graph's own horizontal scroller.
+      const hidePageTooltips = () => {
+        hideTooltip(calendarTooltip);
+        hideTooltip(monthGraphTooltip);
+      };
+      window.addEventListener("scroll", hidePageTooltips, true);
+      window.addEventListener("resize", hidePageTooltips);
 
       graphEl.addEventListener("pointerover", (e) => {
-        const dot = closestDataTarget(e.target, "[data-graph-dot]");
-        if (dot) showMonthGraphTooltip(dot);
-        else hideMonthGraphTooltip();
+        const dot = closestMatch(e.target, "[data-graph-dot]");
+        if (dot) showDataTooltip(monthGraphTooltip, dot);
+        else hideTooltip(monthGraphTooltip);
 
-        const locationTarget = closestDataTarget(
+        const locationTarget = closestMatch(
           e.target,
           "[data-location-index]",
         );
@@ -3525,61 +3545,46 @@
         );
       });
       graphEl.addEventListener("pointerout", (e) => {
-        const dot = closestDataTarget(e.target, "[data-graph-dot]");
+        if (leftItem(e.target, e.relatedTarget, "[data-graph-dot]"))
+          hideTooltip(monthGraphTooltip);
         if (
-          dot &&
-          !closestDataTarget(e.relatedTarget, "[data-graph-dot]")
-        ) {
-          hideMonthGraphTooltip();
-        }
-
-        const locationTarget = closestDataTarget(
-          e.target,
-          "[data-location-index]",
-        );
-        if (!locationTarget) return;
-        const nextLocation = closestDataTarget(
-          e.relatedTarget,
-          "[data-location-index]",
-        );
-        if (
-          nextLocation &&
-          nextLocation.dataset.locationIndex ===
-            locationTarget.dataset.locationIndex
-        ) {
-          return;
-        }
-        setGraphHoveredLocation(null);
+          leftItem(
+            e.target,
+            e.relatedTarget,
+            "[data-location-index]",
+            "locationIndex",
+          )
+        )
+          setGraphHoveredLocation(null);
       });
       graphEl.addEventListener("pointerleave", () => {
         setGraphHoveredLocation(null);
-        hideMonthGraphTooltip();
+        hideTooltip(monthGraphTooltip);
       });
-      graphEl.addEventListener("scroll", hideMonthGraphTooltip, true);
 
       document.querySelectorAll("[data-view-mode]").forEach((button) => {
         button.addEventListener("click", () => {
           viewMode = button.dataset.viewMode;
-          hideCalendarTooltip();
+          hideTooltip(calendarTooltip);
           render();
         });
       });
       document.querySelectorAll("[data-time-axis]").forEach((button) => {
         button.addEventListener("click", () => {
           graphTimeMode = button.dataset.timeAxis;
-          hideCalendarTooltip();
+          hideTooltip(calendarTooltip);
           render();
         });
       });
 
       calendarEl.addEventListener("click", (e) => {
-        const info = e.target.closest("[data-detail-key]");
+        const info = closestMatch(e.target, "[data-detail-key]");
         if (info) {
           e.preventDefault();
           openDetails(info.dataset.detailKey, info);
           return;
         }
-        const cell = e.target.closest("[data-key]");
+        const cell = closestMatch(e.target, "[data-key]");
         if (!cell) return;
         const key = cell.dataset.key;
         highlighted = highlighted === key ? null : key;
@@ -3604,7 +3609,7 @@
         }
         // Leave modified arrows (browser back/forward) and text fields alone.
         if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-        if (e.target.closest?.("input, textarea, select, [contenteditable]"))
+        if (closestMatch(e.target, "input, textarea, select, [contenteditable]"))
           return;
         const delta =
           e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
@@ -3751,10 +3756,6 @@
       // Location editor
       // ═══════════════════════════════════════════════════════════════
 
-      let locationReturnFocus = null;
-      // True while the editor shows an untouched "Reset to presets".
-      let locationResetPending = false;
-
       if (typeof Intl.supportedValuesOf === "function") {
         document.getElementById("timezoneOptions").innerHTML =
           Intl.supportedValuesOf("timeZone")
@@ -3793,7 +3794,7 @@
 
       function openLocationEditor(opener) {
         closeDetails();
-        hideCalendarTooltip();
+        hideTooltip(calendarTooltip);
         locationNote.innerHTML =
           locationsFromQuery() !== null
             ? "Locations are currently read from the URL. Applying updates the URL, so you can bookmark or share it."
@@ -3856,7 +3857,7 @@
       });
 
       locationRows.addEventListener("click", (e) => {
-        const remove = e.target.closest("[data-remove-location]");
+        const remove = closestMatch(e.target, "[data-remove-location]");
         if (!remove) return;
         const row = remove.closest(".location-row");
         const next = row.nextElementSibling || row.previousElementSibling;
@@ -3897,50 +3898,9 @@
       });
 
       legendEl.addEventListener("click", (e) => {
-        const button = e.target.closest("#legendEdit");
+        const button = closestMatch(e.target, "#legendEdit");
         if (button) openLocationEditor(button);
       });
-
-      // ═══════════════════════════════════════════════════════════════
-      // Locations
-      // ═══════════════════════════════════════════════════════════════
-
-      // Presets are used only when the URL has no `loc` parameters.
-      const PRESET_LOCATIONS = [
-        {
-          name: "New York",
-          lat: 40.71,
-          lng: -74,
-          timezone: "America/New_York",
-        },
-        {
-          name: "Los Angeles",
-          lat: 34.0522,
-          lng: -118.2437,
-          timezone: "America/Los_Angeles",
-        },
-        {
-          name: "London",
-          lat: 51.5074,
-          lng: -0.1278,
-          timezone: "Europe/London",
-        },
-        { name: "Paris", lat: 48.8566, lng: 2.3522, timezone: "Europe/Paris" },
-        { name: "Tokyo", lat: 35.6762, lng: 139.6503, timezone: "Asia/Tokyo" },
-        {
-          name: "Sydney",
-          lat: -33.8688,
-          lng: 151.2093,
-          timezone: "Australia/Sydney",
-        },
-        {
-          name: "Reykjavik",
-          lat: 64.1355,
-          lng: -21.8954,
-          timezone: "Atlantic/Reykjavik",
-        },
-        { name: "Dubai", lat: 25.2048, lng: 55.2708, timezone: "Asia/Dubai" },
-      ];
 
       loadLocations();
       render();
