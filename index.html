@@ -2510,8 +2510,10 @@
               rawSet: set,
               riseDate: data.sunrise,
               setDate: data.sunset,
-              riseDot: options.noDot ? false : true,
-              setDot: options.noDot ? false : true,
+              // The tail day only supplies the line's direction past the
+              // last day; its events belong to next month and get no dots.
+              riseDot: !options.noDot && day <= daysInMonth,
+              setDot: !options.noDot && day <= daysInMonth,
               isDstVirtual: options.dstVirtual === true,
               isVirtualDay: options.virtualDay === true,
               isPolar: options.polar === true,
@@ -2533,7 +2535,11 @@
                 )
               : 0;
 
-          for (let day = 1; day <= daysInMonth; day++) {
+          // Run one day past the month: the plot extends half a day beyond
+          // the last day, and that day's real data shapes the visible part
+          // before the clip path cuts it off at the plot edge.
+          for (let day = 1; day <= daysInMonth + 1; day++) {
+            const isTail = day > daysInMonth;
             const priorOffset = previousOffset;
             const data = sunTimes(
               viewYear,
@@ -2562,10 +2568,7 @@
               );
               if (polarInterval) {
                 const left = xForDay(day);
-                const right =
-                  day < daysInMonth
-                    ? xForDay(day + 1)
-                    : MONTH_GRAPH.left + MONTH_GRAPH.plotWidth;
+                const right = xForDay(day + 1);
                 polarDays.push({
                   day,
                   x: left,
@@ -2574,7 +2577,7 @@
                   left,
                   right,
                 });
-                polarMarkers.push(
+                if (!isTail) polarMarkers.push(
                   ...monthGraphPolarMarkers(
                     monthGraphPolarMarkerInterval(
                       data,
@@ -2649,7 +2652,7 @@
                 };
                 previousDayWasPolar = true;
               } else {
-                gapLocations.add(loc.name);
+                if (!isTail) gapLocations.add(loc.name);
                 for (const track of tracks) closeTrack(track);
                 previousPolar = null;
                 previousDayWasPolar = false;
@@ -2668,7 +2671,7 @@
               graphTimeMode,
             );
             if (!interval) {
-              gapLocations.add(loc.name);
+              if (!isTail) gapLocations.add(loc.name);
               for (const track of tracks) closeTrack(track);
               previousPolar = null;
               previousDayWasPolar = false;
@@ -2929,9 +2932,10 @@
         }
 
         const daysInMon = new Date(viewYear, viewMonth, 0).getDate();
+        // The x axis runs half a day past the last day, giving it room.
         const xForDay = (day) =>
           MONTH_GRAPH.left +
-          ((day - 1) / (daysInMon - 1)) * MONTH_GRAPH.plotWidth;
+          ((day - 1) / (daysInMon - 0.5)) * MONTH_GRAPH.plotWidth;
         const yForHour = (hour) =>
           MONTH_GRAPH.top +
           (clamp(hour, 0, 24) / 24) * MONTH_GRAPH.plotHeight;
@@ -2969,7 +2973,7 @@
             return `<circle class="month-graph-today-dot" cx="${cx}" cy="28" r="11"></circle><text class="month-graph-day-label month-graph-today-label" x="${cx}" y="32" text-anchor="middle">${day}</text>`;
           }
           const anchor =
-            day === 1 ? "start" : day === daysInMon ? "end" : "middle";
+            day === 1 ? "start" : "middle";
           return `<text class="month-graph-day-label" x="${xForDay(day).toFixed(1)}" y="32" text-anchor="${anchor}">${day}</text>`;
         }).join("");
 
@@ -3002,12 +3006,19 @@
             <svg class="month-graph-svg" viewBox="0 0 ${MONTH_GRAPH.width} ${MONTH_GRAPH.height}" role="img" aria-label="${esc(ariaLabel)}">
               <title>${esc(ariaLabel)}</title>
               <desc>${esc(`${modeNote} ${note}`)}</desc>
+              <defs>
+                <clipPath id="monthGraphPlotClip">
+                  <rect x="0" y="0" width="${MONTH_GRAPH.left + MONTH_GRAPH.plotWidth}" height="${MONTH_GRAPH.height}"></rect>
+                </clipPath>
+              </defs>
               <rect class="month-graph-plot" x="${MONTH_GRAPH.left}" y="${MONTH_GRAPH.top}" width="${MONTH_GRAPH.plotWidth}" height="${MONTH_GRAPH.plotHeight}"></rect>
               ${dayGrid}
               ${hourGrid}
-              ${fills}
-              ${polarBackgrounds}
-              ${lines}
+              <g clip-path="url(#monthGraphPlotClip)">
+                ${fills}
+                ${polarBackgrounds}
+                ${lines}
+              </g>
               ${dots}
               ${polarDots}
               ${dayLabels}
