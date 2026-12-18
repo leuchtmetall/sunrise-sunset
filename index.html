@@ -116,12 +116,50 @@
         margin-bottom: 1rem;
       }
 
-      .view-switch,
+      .view-toolbar[hidden] {
+        display: none;
+      }
+
       .time-axis-switch {
         display: flex;
         align-items: center;
         flex-wrap: wrap;
-        gap: 0.35rem;
+      }
+
+      /* Segmented Calendar/Graph switch in the dark header. */
+      .view-switch {
+        display: flex;
+        padding: 2px;
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.08);
+      }
+
+      .view-btn {
+        height: 26px;
+        padding: 0 0.9rem;
+        border: none;
+        border-radius: 999px;
+        background: transparent;
+        color: rgba(255, 255, 255, 0.78);
+        cursor: pointer;
+        font: inherit;
+        font-size: 0.85rem;
+        font-weight: 600;
+        line-height: 1;
+        transition:
+          background 0.2s,
+          color 0.2s;
+      }
+
+      .view-btn:hover {
+        background: rgba(255, 255, 255, 0.16);
+        color: #fff;
+      }
+
+      .view-btn[aria-pressed="true"] {
+        background: #fff;
+        color: #1b2a4a;
       }
 
       .time-axis-switch {
@@ -138,7 +176,6 @@
         font-weight: 600;
       }
 
-      .view-btn,
       .time-axis-btn {
         padding: 0.35rem 0.75rem;
         border: 1px solid #cbd5e0;
@@ -152,14 +189,12 @@
         line-height: 1.2;
       }
 
-      .view-btn:hover,
       .time-axis-btn:hover {
         border-color: #a9bdd6;
         background: #f1f6ff;
         color: #243551;
       }
 
-      .view-btn[aria-pressed="true"],
       .time-axis-btn[aria-pressed="true"] {
         border-color: #243551;
         background: #243551;
@@ -1260,6 +1295,24 @@
   <body>
     <header>
       <div class="header-title">Sunrise &amp; Sunset Calendar</div>
+      <div class="view-switch" role="group" aria-label="View mode">
+        <button
+          class="view-btn"
+          type="button"
+          data-view-mode="calendar"
+          aria-pressed="true"
+        >
+          Calendar
+        </button>
+        <button
+          class="view-btn"
+          type="button"
+          data-view-mode="graph"
+          aria-pressed="false"
+        >
+          Graph
+        </button>
+      </div>
       <div class="nav-controls">
         <button
           class="today-btn"
@@ -1293,25 +1346,7 @@
     </header>
 
     <main>
-      <div class="view-toolbar">
-        <div class="view-switch" role="group" aria-label="View mode">
-          <button
-            class="view-btn"
-            type="button"
-            data-view-mode="calendar"
-            aria-pressed="true"
-          >
-            Calendar
-          </button>
-          <button
-            class="view-btn"
-            type="button"
-            data-view-mode="graph"
-            aria-pressed="false"
-          >
-            Graph
-          </button>
-        </div>
+      <div class="view-toolbar" id="viewToolbar" hidden>
         <div
           class="time-axis-switch"
           id="timeAxisSwitch"
@@ -1894,6 +1929,7 @@
       const calendarTooltip = document.getElementById("calendarTooltip");
       const monthGraphTooltip = document.getElementById("monthGraphTooltip");
       const timeAxisSwitch = document.getElementById("timeAxisSwitch");
+      const viewToolbar = document.getElementById("viewToolbar");
 
       const detailOverlay = document.getElementById("detailOverlay");
       const detailDialog = detailOverlay.querySelector(".detail-dialog");
@@ -1944,6 +1980,7 @@
           );
         });
         timeAxisSwitch.hidden = viewMode !== "graph";
+        viewToolbar.hidden = viewMode !== "graph";
         document.querySelectorAll("[data-time-axis]").forEach((button) => {
           button.setAttribute(
             "aria-pressed",
