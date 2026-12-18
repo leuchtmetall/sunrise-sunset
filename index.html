@@ -336,25 +336,11 @@
       }
 
       .month-graph-card {
-        padding: 1rem;
+        overflow: hidden;
         border: 1px solid #d5deea;
         border-radius: 14px;
         background: #fff;
         box-shadow: 0 4px 24px rgba(0, 0, 0, 0.1);
-      }
-
-      .month-graph-heading {
-        display: flex;
-        align-items: baseline;
-        justify-content: space-between;
-        flex-wrap: wrap;
-        gap: 0.35rem 1rem;
-        margin-bottom: 0.75rem;
-      }
-
-      .month-graph-title {
-        color: #243551;
-        font-size: 1.05rem;
       }
 
       .month-graph-mode,
@@ -377,9 +363,7 @@
         width: 100%;
         min-width: 900px;
         height: auto;
-        border: 1px solid #dbe4ef;
-        border-radius: 10px;
-        background: #f8fafc;
+        background: #fff;
       }
 
       .month-graph-plot {
@@ -506,7 +490,7 @@
       }
 
       .month-graph-note {
-        margin-top: 0.65rem;
+        padding: 0 1rem 0.85rem;
       }
 
       .month-graph-empty {
@@ -1211,15 +1195,10 @@
         .view-toolbar {
           align-items: flex-start;
         }
-        .month-graph-card {
-          padding: 0.8rem;
-        }
-        .month-graph-heading {
-          display: block;
+        .month-graph-note {
+          padding: 0 0.8rem 0.7rem;
         }
         .month-graph-mode {
-          display: block;
-          margin-top: 0.25rem;
           text-align: left;
         }
         .day {
@@ -1400,6 +1379,7 @@
             UTC
           </button>
         </div>
+        <span class="month-graph-mode" id="monthGraphMode"></span>
       </div>
       <div class="calendar" id="calendar"></div>
       <div class="month-graph" id="monthGraph" hidden></div>
@@ -2943,6 +2923,7 @@
 
       function renderMonthGraph() {
         if (!locations.length) {
+          document.getElementById("monthGraphMode").textContent = "";
           graphEl.innerHTML = `<div class="month-graph-empty">No valid locations in the URL.</div>`;
           return;
         }
@@ -3015,11 +2996,8 @@
         const ariaLabel = `Sunrise and sunset times for ${MONTHS[viewMonth - 1]} ${viewYear}, ${modeLabel}`;
         const axisTitleY = (MONTH_GRAPH.top + MONTH_GRAPH.bottom) / 2;
 
+        document.getElementById("monthGraphMode").textContent = modeNote;
         graphEl.innerHTML = `<div class="month-graph-card">
-          <div class="month-graph-heading">
-            <h2 class="month-graph-title">Sunrise &amp; sunset by day</h2>
-            <span class="month-graph-mode">${modeNote}</span>
-          </div>
           <div class="month-graph-scroll">
             <svg class="month-graph-svg" viewBox="0 0 ${MONTH_GRAPH.width} ${MONTH_GRAPH.height}" role="img" aria-label="${esc(ariaLabel)}">
               <title>${esc(ariaLabel)}</title>
