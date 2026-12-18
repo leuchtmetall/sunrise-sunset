@@ -1910,47 +1910,6 @@
       const KIND_NOTES = { night: "Polar night", sun: "Midnight sun" };
 
       // ═══════════════════════════════════════════════════════════════
-      // Locations
-      // ═══════════════════════════════════════════════════════════════
-
-      // Presets are used only when the URL has no `loc` parameters.
-      const PRESET_LOCATIONS = [
-        {
-          name: "New York",
-          lat: 40.71,
-          lng: -74,
-          timezone: "America/New_York",
-        },
-        {
-          name: "Los Angeles",
-          lat: 34.0522,
-          lng: -118.2437,
-          timezone: "America/Los_Angeles",
-        },
-        {
-          name: "London",
-          lat: 51.5074,
-          lng: -0.1278,
-          timezone: "Europe/London",
-        },
-        { name: "Paris", lat: 48.8566, lng: 2.3522, timezone: "Europe/Paris" },
-        { name: "Tokyo", lat: 35.6762, lng: 139.6503, timezone: "Asia/Tokyo" },
-        {
-          name: "Sydney",
-          lat: -33.8688,
-          lng: 151.2093,
-          timezone: "Australia/Sydney",
-        },
-        {
-          name: "Reykjavik",
-          lat: 64.1355,
-          lng: -21.8954,
-          timezone: "Atlantic/Reykjavik",
-        },
-        { name: "Dubai", lat: 25.2048, lng: 55.2708, timezone: "Asia/Dubai" },
-      ];
-
-      // ═══════════════════════════════════════════════════════════════
       // State and DOM references
       // ═══════════════════════════════════════════════════════════════
 
@@ -3890,6 +3849,47 @@
         const button = closestMatch(e.target, "#legendEdit");
         if (button) openLocationEditor(button);
       });
+
+      // ═══════════════════════════════════════════════════════════════
+      // Locations
+      // ═══════════════════════════════════════════════════════════════
+
+      // Presets are used only when the URL has no `loc` parameters.
+      const PRESET_LOCATIONS = [
+        {
+          name: "New York",
+          lat: 40.71,
+          lng: -74,
+          timezone: "America/New_York",
+        },
+        {
+          name: "Los Angeles",
+          lat: 34.0522,
+          lng: -118.2437,
+          timezone: "America/Los_Angeles",
+        },
+        {
+          name: "London",
+          lat: 51.5074,
+          lng: -0.1278,
+          timezone: "Europe/London",
+        },
+        { name: "Paris", lat: 48.8566, lng: 2.3522, timezone: "Europe/Paris" },
+        { name: "Tokyo", lat: 35.6762, lng: 139.6503, timezone: "Asia/Tokyo" },
+        {
+          name: "Sydney",
+          lat: -33.8688,
+          lng: 151.2093,
+          timezone: "Australia/Sydney",
+        },
+        {
+          name: "Reykjavik",
+          lat: 64.1355,
+          lng: -21.8954,
+          timezone: "Atlantic/Reykjavik",
+        },
+        { name: "Dubai", lat: 25.2048, lng: 55.2708, timezone: "Asia/Dubai" },
+      ];
 
       loadLocations();
       render();
