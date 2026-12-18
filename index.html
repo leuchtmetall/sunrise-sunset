@@ -405,6 +405,21 @@
         vector-effect: non-scaling-stroke;
       }
 
+      .month-graph-today-grid {
+        stroke: #d63031;
+        stroke-opacity: 0.35;
+        stroke-width: 1.5;
+        vector-effect: non-scaling-stroke;
+      }
+
+      .month-graph-today-dot {
+        fill: #d63031;
+      }
+
+      .month-graph-day-label.month-graph-today-label {
+        fill: #fff;
+      }
+
       .month-graph-hour-major {
         stroke: #cbd5e0;
       }
@@ -2953,8 +2968,25 @@
           dayGrid += `<line class="month-graph-day-grid" x1="${x.toFixed(1)}" y1="${MONTH_GRAPH.dayGridTop}" x2="${x.toFixed(1)}" y2="${MONTH_GRAPH.bottom}"></line>`;
         }
 
+        const todayDay =
+          today.year === viewYear && today.month === viewMonth
+            ? today.day
+            : null;
+        if (todayDay !== null) {
+          const x = xForDay(todayDay).toFixed(1);
+          dayGrid += `<line class="month-graph-today-grid" x1="${x}" y1="${MONTH_GRAPH.dayGridTop}" x2="${x}" y2="${MONTH_GRAPH.bottom}"></line>`;
+        }
+
         const dayLabels = Array.from({ length: daysInMon }, (_, index) => {
           const day = index + 1;
+          if (day === todayDay) {
+            const cx = clamp(
+              xForDay(day),
+              MONTH_GRAPH.left + 11,
+              MONTH_GRAPH.left + MONTH_GRAPH.plotWidth - 11,
+            ).toFixed(1);
+            return `<circle class="month-graph-today-dot" cx="${cx}" cy="28" r="11"></circle><text class="month-graph-day-label month-graph-today-label" x="${cx}" y="32" text-anchor="middle">${day}</text>`;
+          }
           const anchor =
             day === 1 ? "start" : day === daysInMon ? "end" : "middle";
           return `<text class="month-graph-day-label" x="${xForDay(day).toFixed(1)}" y="32" text-anchor="${anchor}">${day}</text>`;
