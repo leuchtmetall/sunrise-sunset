@@ -1806,9 +1806,10 @@
         return values;
       }
 
-      function zoneOffsetMinutes(date, tz) {
+      // The wall-clock time in `tz`, expressed as if it were a UTC timestamp.
+      function wallClockMs(date, tz) {
         const parts = zonedParts(date, tz);
-        const asUTC = Date.UTC(
+        return Date.UTC(
           parts.year,
           parts.month - 1,
           parts.day,
@@ -1816,7 +1817,10 @@
           parts.minute,
           parts.second,
         );
-        return Math.round((asUTC - date.getTime()) / 60000);
+      }
+
+      function zoneOffsetMinutes(date, tz) {
+        return Math.round((wallClockMs(date, tz) - date.getTime()) / 60000);
       }
 
       function zonedDate(year, month1, day, hour, tz) {
@@ -2121,45 +2125,24 @@
       MONTH_GRAPH.plotWidth =
         MONTH_GRAPH.width - MONTH_GRAPH.left - MONTH_GRAPH.right;
       MONTH_GRAPH.plotHeight = MONTH_GRAPH.bottom - MONTH_GRAPH.top;
-      const MONTH_GRAPH_LABEL_HOURS = Array.from(
-        { length: 25 },
-        (_, hour) => hour,
-      );
+
+      // Month-graph times are wall-clock hours in the selected axis zone.
+      const graphZone = (loc) =>
+        graphTimeMode === "utc" ? "UTC" : loc.timezone;
 
       // Wall-clock hours relative to the displayed day's midnight. Using the
       // calendar fields rather than elapsed milliseconds keeps DST transition
       // days aligned with the times shown by fmtTime().
-      function monthGraphWallTime(date, timezone, baseDay) {
-        const parts = zonedParts(date, timezone);
-        const wallTime = Date.UTC(
-          parts.year,
-          parts.month - 1,
-          parts.day,
-          parts.hour,
-          parts.minute,
-          parts.second,
-        );
-        return {
-          hour: (wallTime - baseDay) / HOUR_MS,
-          wallTime,
-        };
+      function monthGraphWallHour(date, timezone, baseDay) {
+        return (wallClockMs(date, timezone) - baseDay) / HOUR_MS;
       }
 
-      function monthGraphInterval(data, loc, year, month, day, mode) {
-        if (
-          data.kind !== "normal" ||
-          !data.sunrise ||
-          !data.sunset
-        ) {
-          return null;
-        }
-        const timezone = mode === "utc" ? "UTC" : loc.timezone;
-        const baseDay = Date.UTC(year, month - 1, day);
-        const rise = monthGraphWallTime(data.sunrise, timezone, baseDay);
-        const set = monthGraphWallTime(data.sunset, timezone, baseDay);
+      function monthGraphInterval(data, loc, day) {
+        const timezone = graphZone(loc);
+        const baseDay = Date.UTC(viewYear, viewMonth - 1, day);
         return {
-          rise: rise.hour,
-          set: set.hour,
+          rise: monthGraphWallHour(data.sunrise, timezone, baseDay),
+          set: monthGraphWallHour(data.sunset, timezone, baseDay),
           baseDay,
         };
       }
@@ -2172,36 +2155,20 @@
         loc,
         previousOffset,
       ) {
-        const adjust = (date) => {
-          const wall = monthGraphWallTime(
-            date,
-            loc.timezone,
-            interval.baseDay,
-          );
-          const offset = zoneOffsetMinutes(date, loc.timezone);
-          return (
-            (wall.wallTime +
-              (previousOffset - offset) * 60000 -
-              interval.baseDay) /
-            HOUR_MS
-          );
-        };
+        const adjust = (date) =>
+          (wallClockMs(date, loc.timezone) +
+            (previousOffset - zoneOffsetMinutes(date, loc.timezone)) * 60000 -
+            interval.baseDay) /
+          HOUR_MS;
         return {
           rise: adjust(data.sunrise),
           set: adjust(data.sunset),
         };
       }
 
-      function monthGraphOffsetAtNoon(year, month, day, timezone) {
-        return zoneOffsetMinutes(
-          zonedDate(year, month, day, 12, timezone),
-          timezone,
-        );
-      }
-
       function monthGraphEventDateTime(date, timezone) {
         const parts = zonedParts(date, timezone);
-        return `${parts.year}-${pad2(parts.month)}-${pad2(parts.day)} ${fmtTime(date, timezone)}`;
+        return `${dateKey(parts.year, parts.month, parts.day)} ${fmtTime(date, timezone)}`;
       }
 
       function monthGraphVisibleInterval(interval, shift, allowZero = false) {
@@ -2218,25 +2185,20 @@
         return { rise: visibleRise, set: visibleSet };
       }
 
-      function monthGraphPolarInterval(data, loc, year, month, day, mode) {
-        // Midnight sun fills the whole time axis. Polar night collapses to
-        // solar noon, where the sunrise and sunset lines meet.
-        if (data.kind === "sun") return { rise: 0, set: 24 };
-        if (data.kind !== "night") return null;
-        const timezone = mode === "utc" ? "UTC" : loc.timezone;
-        const baseDay = Date.UTC(year, month - 1, day);
-        const noon = monthGraphWallTime(data.solarNoon, timezone, baseDay);
-        return { rise: noon.hour, set: noon.hour };
-      }
-
-      // Polar-night markers sit at solar noon and midnight-sun markers at
-      // solar midnight: where the curves meet as the polar period begins.
-      function monthGraphPolarMarkerInterval(data, loc, year, month, day, mode) {
-        const timezone = mode === "utc" ? "UTC" : loc.timezone;
-        const baseDay = Date.UTC(year, month - 1, day);
-        const noon = monthGraphWallTime(data.solarNoon, timezone, baseDay).hour;
-        const hour = data.kind === "sun" ? noon - 12 : noon;
-        return { rise: hour, set: hour };
+      // For a polar day: `interval` drives the curves, `marker` places its
+      // dot. Midnight sun fills the whole time axis; polar night collapses to
+      // solar noon, where the sunrise and sunset lines meet. Polar-night
+      // markers sit at solar noon and midnight-sun markers at solar midnight:
+      // where the curves meet as the polar period begins.
+      function monthGraphPolarIntervals(data, loc, day) {
+        const baseDay = Date.UTC(viewYear, viewMonth - 1, day);
+        const noon = monthGraphWallHour(data.solarNoon, graphZone(loc), baseDay);
+        const marker = data.kind === "sun" ? noon - 12 : noon;
+        return {
+          interval:
+            data.kind === "sun" ? { rise: 0, set: 24 } : { rise: noon, set: noon },
+          marker: { rise: marker, set: marker },
+        };
       }
 
       function monthGraphPolarMarkers(interval, day, x, yForHour, kind) {
@@ -2390,17 +2352,16 @@
       // Extra samples close to that crossing follow the steep square-root
       // shape of the curves as the day length reaches zero or 24 hours.
       // `day` is the earlier of the two dates; times stay relative to it.
-      function monthGraphFractionalDays(loc, year, month, day, xForDay, mode) {
-        const timezone = mode === "utc" ? "UTC" : loc.timezone;
-        const baseDay = Date.UTC(year, month - 1, day);
+      function monthGraphFractionalDays(loc, day, xForDay) {
+        const timezone = graphZone(loc);
+        const baseDay = Date.UTC(viewYear, viewMonth - 1, day);
         const left = xForDay(day);
         const right = xForDay(day + 1);
-        const hourOf = (date) =>
-          monthGraphWallTime(date, timezone, baseDay).hour;
+        const hourOf = (date) => monthGraphWallHour(date, timezone, baseDay);
         const sample = (fraction) => {
           const solar = solarData(
-            year,
-            month,
+            viewYear,
+            viewMonth,
             day,
             loc.lat,
             loc.lng,
@@ -2474,73 +2435,78 @@
       }
 
       function monthGraphData(daysInMonth, xForDay, yForHour) {
-        const gapLocations = new Set();
-        const series = locations.map((loc, index) => {
-          // Keep one unwrapped sequence per location. The renderer evaluates
-          // every midnight shift for each adjacent pair of points.
-          const tracks = [{ shift: 0, segments: [], segment: [] }];
-          const closeTrack = (track) => {
-            if (track.segment.length) {
-              track.segments.push(track.segment);
-              track.segment = [];
-            }
+        return locations.map((loc, index) => {
+          // Keep one unwrapped sequence per location, split into segments
+          // where the line breaks. The renderer evaluates every midnight
+          // shift for each adjacent pair of points.
+          const segments = [];
+          let segment = [];
+          const closeSegment = () => {
+            if (segment.length) segments.push(segment);
+            segment = [];
           };
-          const addPoint = (track, interval, day, data, options = {}) => {
-            const rise = interval.rise + track.shift * 24;
-            const set = interval.set + track.shift * 24;
-            const visible = [-2, -1, 0, 1, 2]
-              .map((shift) =>
-                monthGraphVisibleInterval(
-                  { rise, set },
-                  shift,
-                  options.allowZero,
-                ),
-              )
-              .find(Boolean);
+          const addPoint = (interval, day, data, options = {}) => {
+            const visible = [-2, -1, 0, 1, 2].some((shift) =>
+              monthGraphVisibleInterval(interval, shift, options.allowZero),
+            );
             if (!visible) return false;
-
-            track.segment.push({
+            segment.push({
               day,
               x: options.x ?? xForDay(day),
-              riseHour: visible.rise,
-              setHour: visible.set,
-              riseY: yForHour(visible.rise),
-              setY: yForHour(visible.set),
-              rawRise: rise,
-              rawSet: set,
+              rawRise: interval.rise,
+              rawSet: interval.set,
               riseDate: data.sunrise,
               setDate: data.sunset,
               // The tail day only supplies the line's direction past the
               // last day; its events belong to next month and get no dots.
-              riseDot: !options.noDot && day <= daysInMonth,
-              setDot: !options.noDot && day <= daysInMonth,
-              isDstVirtual: options.dstVirtual === true,
-              isVirtualDay: options.virtualDay === true,
-              isPolar: options.polar === true,
+              hasDot: !options.noDot && day <= daysInMonth,
             });
             return true;
           };
           const polarDays = [];
           const polarMarkers = [];
-          const normalHistory = [];
-          let previousPolar = null;
-          let previousDayWasPolar = false;
-          let previousOffset =
-            graphTimeMode === "local"
-              ? monthGraphOffsetAtNoon(
-                  viewYear,
-                  viewMonth,
-                  0,
-                  loc.timezone,
-                )
-              : 0;
+
+          // Joins the curve to an adjacent polar day. Entering continues the
+          // current line into the polar period; leaving starts a new line
+          // out of it. `normalData` belongs to the normal day.
+          const bridgePolar = (polar, normalData, entering) => {
+            const fromDay = entering ? polar.day - 1 : polar.day;
+            const virtualDays = monthGraphFractionalDays(loc, fromDay, xForDay);
+            const drawsLine = !entering || segment.length > 0;
+            if (virtualDays.length) {
+              if (polar.kind === "sun") {
+                // Start or end the midnight-sun background at the crossing.
+                const polarDay = polarDays.at(-1);
+                if (entering) polarDay.left = virtualDays.at(-1).x;
+                else polarDay.right = virtualDays[0].x;
+              }
+              if (!drawsLine) return;
+              for (const virtual of virtualDays) {
+                addPoint(virtual.interval, virtual.day, normalData, {
+                  x: virtual.x,
+                  noDot: true,
+                  allowZero: true,
+                });
+              }
+            } else if (polar.kind === "sun" && drawsLine) {
+              addPoint(polar.interval, polar.day, polar.data, { noDot: true });
+            }
+          };
+
+          const localAxis = graphTimeMode === "local";
+          // The previous day: { day, kind, data, interval }.
+          let previous = null;
+          let previousOffset = localAxis
+            ? zoneOffsetMinutes(
+                zonedDate(viewYear, viewMonth, 0, 12, loc.timezone),
+                loc.timezone,
+              )
+            : 0;
 
           // Run one day past the month: the plot extends half a day beyond
           // the last day, and that day's real data shapes the visible part
           // before the clip path cuts it off at the plot edge.
           for (let day = 1; day <= daysInMonth + 1; day++) {
-            const isTail = day > daysInMonth;
-            const priorOffset = previousOffset;
             const data = sunTimes(
               viewYear,
               viewMonth,
@@ -2550,228 +2516,79 @@
             );
             // Solar noon is a stable local-time reference for detecting an
             // offset change without another zonedDate() conversion.
-            const currentOffset =
-              graphTimeMode === "local"
-                ? zoneOffsetMinutes(data.solarNoon, loc.timezone)
-                : 0;
-            const isDstTransition =
-              graphTimeMode === "local" && currentOffset !== priorOffset;
+            const offset = localAxis
+              ? zoneOffsetMinutes(data.solarNoon, loc.timezone)
+              : 0;
+            let interval;
 
-            if (data.kind !== "normal") {
-              const polarInterval = monthGraphPolarInterval(
-                data,
-                loc,
-                viewYear,
-                viewMonth,
-                day,
-                graphTimeMode,
-              );
-              if (polarInterval) {
-                const left = xForDay(day);
-                const right = xForDay(day + 1);
-                polarDays.push({
+            if (data.kind === "normal") {
+              interval = monthGraphInterval(data, loc, day);
+              if (previous && previous.kind !== "normal") {
+                bridgePolar(previous, data, false);
+              }
+              if (offset !== previousOffset) {
+                // Finish the old line at the no-DST position without drawing
+                // a dot, then start a new line at the actual adjusted point.
+                addPoint(
+                  monthGraphCounterfactualInterval(
+                    data,
+                    interval,
+                    loc,
+                    previousOffset,
+                  ),
                   day,
-                  x: left,
-                  kind: data.kind,
-                  width: right - left,
-                  left,
-                  right,
-                });
-                if (!isTail) polarMarkers.push(
+                  data,
+                  { noDot: true },
+                );
+                closeSegment();
+                addPoint(interval, day, data);
+              } else if (!addPoint(interval, day, data)) {
+                closeSegment();
+              }
+            } else {
+              const polar = monthGraphPolarIntervals(data, loc, day);
+              interval = polar.interval;
+              polarDays.push({
+                day,
+                kind: data.kind,
+                left: xForDay(day),
+                right: xForDay(day + 1),
+              });
+              if (day <= daysInMonth) {
+                polarMarkers.push(
                   ...monthGraphPolarMarkers(
-                    monthGraphPolarMarkerInterval(
-                      data,
-                      loc,
-                      viewYear,
-                      viewMonth,
-                      day,
-                      graphTimeMode,
-                    ),
+                    polar.marker,
                     day,
                     xForDay(day),
                     yForHour,
                     data.kind,
                   ),
                 );
-                if (!previousDayWasPolar) {
-                  const previousEntry = normalHistory.at(-1);
-                  const virtualDays =
-                    previousEntry?.day === day - 1
-                      ? monthGraphFractionalDays(
-                          loc,
-                          viewYear,
-                          viewMonth,
-                          previousEntry.day,
-                          xForDay,
-                          graphTimeMode,
-                        )
-                      : [];
-                  if (virtualDays.length) {
-                    if (data.kind === "sun") {
-                      // Start the midnight-sun background at the crossing.
-                      const polarDay = polarDays.at(-1);
-                      polarDay.left = virtualDays.at(-1).x;
-                      polarDay.width = polarDay.right - polarDay.left;
-                    }
-                    for (const track of tracks) {
-                      if (!track.segment.length) continue;
-                      for (const virtual of virtualDays) {
-                        addPoint(
-                          track,
-                          virtual.interval,
-                          virtual.day,
-                          previousEntry.data,
-                          {
-                            x: virtual.x,
-                            noDot: true,
-                            virtualDay: true,
-                            allowZero: true,
-                          },
-                        );
-                      }
-                    }
-                  } else if (data.kind === "sun") {
-                    for (const track of tracks) {
-                      if (track.segment.length) {
-                        addPoint(track, polarInterval, day, data, {
-                          noDot: true,
-                          polar: true,
-                        });
-                      }
-                    }
-                  }
-                }
-                // Do not connect polar days to one another. The next normal
-                // day starts a new segment from the last polar crossing.
-                for (const track of tracks) closeTrack(track);
-                previousPolar = {
-                  day,
-                  data,
-                  interval: polarInterval,
-                  kind: data.kind,
-                };
-                previousDayWasPolar = true;
-              } else {
-                if (!isTail) gapLocations.add(loc.name);
-                for (const track of tracks) closeTrack(track);
-                previousPolar = null;
-                previousDayWasPolar = false;
               }
-              normalHistory.length = 0;
-              previousOffset = currentOffset;
-              continue;
-            }
-
-            const interval = monthGraphInterval(
-              data,
-              loc,
-              viewYear,
-              viewMonth,
-              day,
-              graphTimeMode,
-            );
-            if (!interval) {
-              if (!isTail) gapLocations.add(loc.name);
-              for (const track of tracks) closeTrack(track);
-              previousPolar = null;
-              previousDayWasPolar = false;
-              normalHistory.length = 0;
-              previousOffset = currentOffset;
-              continue;
-            }
-
-            if (previousDayWasPolar && previousPolar) {
-              const virtualDays =
-                previousPolar.day === day - 1
-                  ? monthGraphFractionalDays(
-                      loc,
-                      viewYear,
-                      viewMonth,
-                      previousPolar.day,
-                      xForDay,
-                      graphTimeMode,
-                    )
-                  : [];
-              if (virtualDays.length) {
-                if (previousPolar.kind === "sun") {
-                  // End the midnight-sun background at the crossing.
-                  const polarDay = polarDays.at(-1);
-                  polarDay.right = virtualDays[0].x;
-                  polarDay.width = polarDay.right - polarDay.left;
-                }
-                for (const track of tracks) {
-                  for (const virtual of virtualDays) {
-                    addPoint(
-                      track,
-                      virtual.interval,
-                      virtual.day,
-                      data,
-                      {
-                        x: virtual.x,
-                        noDot: true,
-                        virtualDay: true,
-                        allowZero: true,
-                      },
-                    );
-                  }
-                }
-              } else if (previousPolar.kind === "sun") {
-                for (const track of tracks) {
-                  addPoint(
-                    track,
-                    previousPolar.interval,
-                    previousPolar.day,
-                    previousPolar.data,
-                    {
-                      noDot: true,
-                      polar: true,
-                      allowZero: false,
-                    },
-                  );
-                }
+              if (previous?.kind === "normal") {
+                bridgePolar(
+                  { day, kind: data.kind, data, interval },
+                  previous.data,
+                  true,
+                );
               }
+              // Do not connect polar days to one another. The next normal
+              // day starts a new segment from the last polar crossing.
+              closeSegment();
             }
-            previousPolar = null;
-            previousDayWasPolar = false;
-
-            const virtualInterval = isDstTransition
-              ? monthGraphCounterfactualInterval(
-                  data,
-                  interval,
-                  loc,
-                  priorOffset,
-                )
-              : null;
-
-            for (const track of tracks) {
-              if (isDstTransition) {
-                // Finish the old line at the no-DST position without drawing
-                // a dot, then start a new line at the actual adjusted point.
-                addPoint(track, virtualInterval, day, data, {
-                  noDot: true,
-                  dstVirtual: true,
-                });
-                closeTrack(track);
-                addPoint(track, interval, day, data);
-              } else if (!addPoint(track, interval, day, data)) {
-                closeTrack(track);
-              }
-            }
-            normalHistory.push({ day, data, interval, x: xForDay(day) });
-            if (normalHistory.length > 2) normalHistory.shift();
-            previousOffset = currentOffset;
+            previous = { day, kind: data.kind, data, interval };
+            previousOffset = offset;
           }
-          for (const track of tracks) closeTrack(track);
+          closeSegment();
           return {
             loc,
             index,
             color: colorFor(index),
-            segments: tracks.flatMap((track) => track.segments),
+            segments,
             polarDays,
             polarMarkers,
           };
         });
-        return { series, gapLocations };
       }
 
       function monthGraphWrappedHour(hour, event) {
@@ -2780,11 +2597,16 @@
         return wrapped;
       }
 
-      function monthGraphSeriesMarkup(
-        series,
-        yForHour = (hour) =>
-          MONTH_GRAPH.top + (hour / 24) * MONTH_GRAPH.plotHeight,
-      ) {
+      const MONTH_GRAPH_EVENTS = [
+        { event: "rise", label: "sunrise", raw: "rawRise", date: "riseDate" },
+        { event: "set", label: "sunset", raw: "rawSet", date: "setDate" },
+      ];
+
+      function monthGraphDot(s, x, y, radius, tooltip, label, extraClass = "") {
+        return `<circle class="month-graph-dot${extraClass}" data-graph-dot data-location-index="${s.index}" data-tooltip="${esc(tooltip)}" aria-label="${esc(label)}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${radius}" style="fill:${s.color}"></circle>`;
+      }
+
+      function monthGraphSeriesMarkup(series, yForHour) {
         const fills = [];
         const lines = [];
         const dots = [];
@@ -2793,17 +2615,20 @@
         const dotKeys = new Set();
 
         for (const s of series) {
+          // Merge consecutive midnight-sun days into one background band.
           const polarRuns = [];
-          for (const point of s.polarDays || []) {
+          for (const point of s.polarDays) {
             if (point.kind !== "sun") continue;
-            const left = point.left ?? point.x - point.width / 2;
-            const right = point.right ?? point.x + point.width / 2;
             const last = polarRuns.at(-1);
             if (last && point.day === last.lastDay + 1) {
               last.lastDay = point.day;
-              last.right = right;
+              last.right = point.right;
             } else {
-              polarRuns.push({ lastDay: point.day, left, right });
+              polarRuns.push({
+                lastDay: point.day,
+                left: point.left,
+                right: point.right,
+              });
             }
           }
           for (const run of polarRuns) {
@@ -2817,74 +2642,55 @@
               `<rect class="month-graph-polar-day" data-location-index="${s.index}" x="${left.toFixed(1)}" y="${MONTH_GRAPH.top}" width="${(right - left).toFixed(1)}" height="${MONTH_GRAPH.plotHeight}" style="fill:${s.color}"></rect>`,
             );
           }
-          for (const point of s.polarMarkers || []) {
+          for (const point of s.polarMarkers) {
             const condition =
               point.kind === "sun" ? "Polar day (midnight sun)" : "Polar night";
-            const tooltip = `${s.loc.name} · ${condition}`;
-            const label = `${s.loc.name} · ${dateLabel(viewYear, viewMonth, point.day)} · ${condition}`;
             polarDots.push(
-              `<circle class="month-graph-dot month-graph-polar-dot" data-graph-dot data-location-index="${s.index}" data-tooltip="${esc(tooltip)}" aria-label="${esc(label)}" cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="3.5" style="fill:${s.color}"></circle>`,
+              monthGraphDot(
+                s,
+                point.x,
+                point.y,
+                3.5,
+                `${s.loc.name} · ${condition}`,
+                `${s.loc.name} · ${dateLabel(viewYear, viewMonth, point.day)} · ${condition}`,
+                " month-graph-polar-dot",
+              ),
             );
           }
 
-          const timezone = graphTimeMode === "utc" ? "UTC" : s.loc.timezone;
+          const timezone = graphZone(s.loc);
           for (const segment of s.segments) {
             for (const d of monthGraphAreaPaths(segment, yForHour)) {
               fills.push(
                 `<path class="month-graph-area" data-location-index="${s.index}" d="${d}" style="fill:${s.color}"></path>`,
               );
             }
-            for (const d of monthGraphClippedPaths(
-              segment,
-              "rawRise",
-              yForHour,
-            )) {
-              lines.push(
-                `<path class="month-graph-line month-graph-sunrise" data-location-index="${s.index}" d="${d}" style="stroke:${s.color}"></path>`,
-                `<path class="month-graph-line-hit" data-location-index="${s.index}" d="${d}"></path>`,
-              );
-            }
-            for (const d of monthGraphClippedPaths(
-              segment,
-              "rawSet",
-              yForHour,
-            )) {
-              lines.push(
-                `<path class="month-graph-line month-graph-sunset" data-location-index="${s.index}" d="${d}" style="stroke:${s.color}"></path>`,
-                `<path class="month-graph-line-hit" data-location-index="${s.index}" d="${d}"></path>`,
-              );
+            for (const { label, raw } of MONTH_GRAPH_EVENTS) {
+              for (const d of monthGraphClippedPaths(segment, raw, yForHour)) {
+                lines.push(
+                  `<path class="month-graph-line month-graph-${label}" data-location-index="${s.index}" d="${d}" style="stroke:${s.color}"></path>`,
+                  `<path class="month-graph-line-hit" data-location-index="${s.index}" d="${d}"></path>`,
+                );
+              }
             }
 
             for (const point of segment) {
-              if (point.riseDot !== false) {
-                const key = `${s.index}-rise-${point.day}`;
-                if (!dotKeys.has(key)) {
-                  dotKeys.add(key);
-                  const hour = monthGraphWrappedHour(
-                    point.rawRise ?? point.riseHour,
-                    "rise",
-                  );
-                  const riseTooltip = `${s.loc.name} sunrise: ${fmtTime(point.riseDate, timezone)}`;
-                  const riseLabel = `${s.loc.name} · sunrise: ${monthGraphEventDateTime(point.riseDate, timezone)}`;
-                  dots.push(
-                    `<circle class="month-graph-dot" data-graph-dot data-location-index="${s.index}" data-tooltip="${esc(riseTooltip)}" aria-label="${esc(riseLabel)}" cx="${point.x.toFixed(1)}" cy="${yForHour(hour).toFixed(1)}" r="3" style="fill:${s.color}"></circle>`,
-                  );
-                }
-              }
-              if (point.setDot !== false) {
-                const key = `${s.index}-set-${point.day}`;
-                if (!dotKeys.has(key)) {
-                  dotKeys.add(key);
-                  const hour = monthGraphWrappedHour(
-                    point.rawSet ?? point.setHour,
-                    "set",
-                  );
-                  const setTooltip = `${s.loc.name} sunset: ${fmtTime(point.setDate, timezone)}`;
-                  const setLabel = `${s.loc.name} · sunset: ${monthGraphEventDateTime(point.setDate, timezone)}`;
-                  dots.push(
-                    `<circle class="month-graph-dot" data-graph-dot data-location-index="${s.index}" data-tooltip="${esc(setTooltip)}" aria-label="${esc(setLabel)}" cx="${point.x.toFixed(1)}" cy="${yForHour(hour).toFixed(1)}" r="3" style="fill:${s.color}"></circle>`,
-                  );
-                }
+              if (!point.hasDot) continue;
+              for (const { event, label, raw, date } of MONTH_GRAPH_EVENTS) {
+                const key = `${s.index}-${event}-${point.day}`;
+                if (dotKeys.has(key)) continue;
+                dotKeys.add(key);
+                const hour = monthGraphWrappedHour(point[raw], event);
+                dots.push(
+                  monthGraphDot(
+                    s,
+                    point.x,
+                    yForHour(hour),
+                    3,
+                    `${s.loc.name} ${label}: ${fmtTime(point[date], timezone)}`,
+                    `${s.loc.name} · ${label}: ${monthGraphEventDateTime(point[date], timezone)}`,
+                  ),
+                );
               }
             }
           }
@@ -2939,11 +2745,7 @@
         const yForHour = (hour) =>
           MONTH_GRAPH.top +
           (clamp(hour, 0, 24) / 24) * MONTH_GRAPH.plotHeight;
-        const { series, gapLocations } = monthGraphData(
-          daysInMon,
-          xForDay,
-          yForHour,
-        );
+        const series = monthGraphData(daysInMon, xForDay, yForHour);
         const { fills, lines, dots, polarBackgrounds, polarDots } =
           monthGraphSeriesMarkup(series, yForHour);
 
@@ -2978,25 +2780,21 @@
         }).join("");
 
         let hourGrid = "";
+        let hourLabels = "";
         for (let hour = 0; hour <= 24; hour++) {
-          const y = yForHour(hour).toFixed(1);
+          const y = yForHour(hour);
           const major = hour % 6 === 0 ? " month-graph-hour-major" : "";
-          hourGrid += `<line class="month-graph-hour-grid${major}" x1="${MONTH_GRAPH.left}" y1="${y}" x2="${MONTH_GRAPH.left + MONTH_GRAPH.plotWidth}" y2="${y}"></line>`;
+          hourGrid += `<line class="month-graph-hour-grid${major}" x1="${MONTH_GRAPH.left}" y1="${y.toFixed(1)}" x2="${MONTH_GRAPH.left + MONTH_GRAPH.plotWidth}" y2="${y.toFixed(1)}"></line>`;
+          hourLabels += `<text class="month-graph-axis-label" x="${MONTH_GRAPH.left - 12}" y="${(y + 4).toFixed(1)}" text-anchor="end">${fmtHour(hour)}</text>`;
         }
-        const hourLabels = MONTH_GRAPH_LABEL_HOURS.map((hour) => {
-          const y = yForHour(hour) + 4;
-          return `<text class="month-graph-axis-label" x="${MONTH_GRAPH.left - 12}" y="${y.toFixed(1)}" text-anchor="end">${fmtHour(hour)}</text>`;
-        }).join("");
 
         const modeLabel = graphTimeMode === "utc" ? "UTC" : "Local time";
         const modeNote =
           graphTimeMode === "utc"
             ? "All times are shown in UTC."
             : "Each location uses its own local time zone.";
-        const gapNames = [...gapLocations].join(", ");
-        const note = gapLocations.size
-          ? `Shaded areas show daylight. Gaps indicate days without a sunrise/sunset pair (including polar night or midnight sun) for ${gapNames}. Intervals crossing midnight wrap at the axis edges.`
-          : "Shaded areas show daylight. Intervals crossing midnight wrap at the axis edges.";
+        const note =
+          "Shaded areas show daylight. Intervals crossing midnight wrap at the axis edges.";
         const ariaLabel = `Sunrise and sunset times for ${MONTHS[viewMonth - 1]} ${viewYear}, ${modeLabel}`;
         const axisTitleY = (MONTH_GRAPH.top + MONTH_GRAPH.bottom) / 2;
 
